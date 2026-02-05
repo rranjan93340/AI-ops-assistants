@@ -79,37 +79,35 @@ class LLMClient:
                 
         except Exception as e:
             raise Exception(f"Gemini generation failed: {str(e)}")
-    
+
     async def generate_structured(self, prompt: str, system_prompt: str, output_schema: Dict[str, Any]) -> Dict[str, Any]:
-        """Generate structured JSON response"""
-        # Enhance system prompt for JSON output
-        if self.provider == LLMProvider.GEMINI:
-            json_schema_str = json.dumps(output_schema, indent=2)
-            enhanced_system_prompt = f"{system_prompt}\n\nYou MUST output valid JSON that matches this schema:\n{json_schema_str}"
-            response = await self.generate(prompt, enhanced_system_prompt, json_mode=True)
-        else:
-            schema_prompt = f"\n\nOutput must be valid JSON matching this schema: {json.dumps(output_schema)}"
-            full_prompt = prompt + schema_prompt
-            response = await self.generate(full_prompt, system_prompt, json_mode=True)
+        """Generate structured response with multiple attempts"""
+        max_attempts = 3
+        last_error = None
         
-        # Clean and parse JSON response
-        try:
-            # Remove markdown code blocks if present
-            import re
-            json_match = re.search(r'```json\n(.*?)\n```', response, re.DOTALL)
-            if json_match:
-                response = json_match.group(1)
-            
-            # Try to parse JSON
-            return json.loads(response)
-        except json.JSONDecodeError as e:
-            # Try to extract JSON from text
+        for attempt in range(max_attempts):
             try:
-                # Find JSON-like content
-                json_start = response.find('{')
-                json_end = response.rfind('}') + 1
-                if json_start >= 0 and json_end > json_start:
-                    json_str = response[json_start:json_end]
-                    return json.loads(json_str)
-            except:
-                raise ValueError(f"Failed to parse JSON from response. Error: {e}\nResponse: {response}")
+                logger.info(f"Attempt {attempt + 1}/{max_attempts} to generate structured response")
+                
+                # Simplify the prompt for later attempts
+                if attempt > 0:
+                    simplified_prompt = f"Task: {prompt}\n\nProvide JSON with steps array. Each step: id, description, tool (github/weather), parameters."
+                    return await self.generate_structured(
+                        prompt=simplified_prompt,
+                        system_prompt="Output JSON only. No explanations.",
+                        output_schema=output_schema
+                    )
+                
+                return await self.generate_structured(
+                    prompt=prompt,
+                    system_prompt=system_prompt,
+                    output_schema=output_schema
+                )
+                
+            except Exception as e:
+                last_error = e
+                logger.warning(f"Attempt {attempt + 1} failed: {str(e)}")
+                import asyncio
+                await asyncio.sleep(1)  # Wait before retry
+        
+        raise Exception(f"All {max_attempts} attempts failed. Last error: {last_error}")

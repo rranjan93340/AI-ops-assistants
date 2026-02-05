@@ -4,11 +4,11 @@ from tools.base_tool import BaseTool, ToolParameter
 from config.settings import settings
 
 class WeatherTool(BaseTool):
-    """Tool for getting weather information"""
+    """Simple tool to get weather for a city using Visual Crossing API"""
     
     def __init__(self):
-        self.base_url = "http://api.weatherapi.com/v1"
         self.api_key = settings.weather_api_key
+        self.base_url = "https://weather.visualcrossing.com/VisualCrossingWebServices/rest/services/timeline"
     
     @property
     def name(self) -> str:
@@ -23,57 +23,71 @@ class WeatherTool(BaseTool):
         return {
             "city": ToolParameter(
                 name="city",
-                description="City name for weather forecast",
+                description="City name (e.g., London, New York)",
                 required=True,
                 type="string"
-            ),
-            "days": ToolParameter(
-                name="days",
-                description="Number of forecast days (1-3)",
-                required=False,
-                type="integer"
             )
         }
     
     async def execute(self, **kwargs) -> Dict[str, Any]:
-        self.validate_parameters(**kwargs)
+        """Get weather for a city"""
+        city = kwargs["city"].strip()
         
-        city = kwargs["city"]
-        days = kwargs.get("days", 1)
-        
-        async with httpx.AsyncClient() as client:
-            response = await client.get(
-                f"{self.base_url}/current.json",
-                params={
-                    "key": self.api_key,
-                    "q": city,
-                    "aqi": "no"
-                },
-                timeout=30.0
-            )
-            response.raise_for_status()
-            data = response.json()
-            
-            current = data.get("current", {})
-            location = data.get("location", {})
-            
+        if not self.api_key:
             return {
-                "location": {
-                    "name": location.get("name", ""),
-                    "region": location.get("region", ""),
-                    "country": location.get("country", ""),
-                    "lat": location.get("lat", 0),
-                    "lon": location.get("lon", 0)
-                },
-                "current": {
-                    "temp_c": current.get("temp_c", 0),
-                    "temp_f": current.get("temp_f", 0),
-                    "condition": current.get("condition", {}).get("text", ""),
-                    "humidity": current.get("humidity", 0),
-                    "wind_kph": current.get("wind_kph", 0),
-                    "wind_dir": current.get("wind_dir", ""),
-                    "feelslike_c": current.get("feelslike_c", 0),
-                    "feelslike_f": current.get("feelslike_f", 0),
-                    "last_updated": current.get("last_updated", "")
+                "error": "Weather API key not configured",
+                "city": city,
+                "temperature": "N/A",
+                "condition": "API key missing"
+            }
+        
+        try:
+            # URL encode the city
+            import urllib.parse
+            encoded_city = urllib.parse.quote(city)
+            
+            # Build the API URL
+            url = f"{self.base_url}/{encoded_city}"
+            params = {
+                "key": self.api_key,
+                "unitGroup": "metric",
+                "contentType": "json"
+            }
+            
+            async with httpx.AsyncClient() as client:
+                response = await client.get(url, params=params, timeout=10.0)
+                
+                if response.status_code != 200:
+                    return {
+                        "error": f"API error: {response.status_code}",
+                        "city": city,
+                        "response": response.text[:200]
+                    }
+                
+                data = response.json()
+                
+                # Extract current conditions
+                current = data.get('currentConditions', {})
+                if not current and data.get('days'):
+                    current = data['days'][0]  # Use today's forecast if no current conditions
+                
+                # Format the response
+                result = {
+                    "city": data.get('resolvedAddress', city),
+                    "temperature": current.get('temp', 'N/A'),
+                    "condition": current.get('conditions', 'Unknown'),
+                    "humidity": current.get('humidity', 'N/A'),
+                    "wind_speed": current.get('windspeed', 'N/A'),
+                    "feels_like": current.get('feelslike', current.get('temp', 'N/A')),
+                    "provider": "Visual Crossing"
                 }
+                
+                return result
+                
+        except Exception as e:
+            return {
+                "error": str(e),
+                "city": city,
+                "temperature": "Error",
+                "condition": "Failed to fetch"
             }

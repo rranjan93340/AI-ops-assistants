@@ -5,7 +5,7 @@ import time
 import pandas as pd
 import plotly.express as px
 from datetime import datetime
-from typing import Dict, Any
+from typing import Dict, Any, List
 import sys
 import os
 
@@ -157,20 +157,21 @@ def format_repository_data(repo_data: Dict) -> str:
     if not repo_data:
         return "No repository data available"
     
-    if 'repositories' in repo_data:
+    if 'repositories' in repo_data and isinstance(repo_data['repositories'], list):
         repos = repo_data['repositories']
         formatted = []
         for i, repo in enumerate(repos[:5], 1):  # Limit to 5 repos
-            formatted.append(f"""
-            **{i}. {repo.get('name', 'Unknown')}**
-            - Description: {repo.get('description', 'No description')[:100]}...
-            - Stars: ⭐ {repo.get('stars', 0)}
-            - Forks: 🍴 {repo.get('forks', 0)}
-            - Language: {repo.get('language', 'Unknown')}
-            - [Link]({repo.get('url', '#')})
-            """)
+            if isinstance(repo, dict):
+                formatted.append(f"""
+                **{i}. {repo.get('name', 'Unknown')}**
+                - Description: {str(repo.get('description', 'No description'))[:100]}...
+                - Stars: ⭐ {repo.get('stars', 0)}
+                - Forks: 🍴 {repo.get('forks', 0)}
+                - Language: {repo.get('language', 'Unknown')}
+                - [Link]({repo.get('url', '#')})
+                """)
         return "\n".join(formatted)
-    else:
+    elif isinstance(repo_data, dict) and 'name' in repo_data:
         return f"""
         **Repository**: {repo_data.get('name', 'Unknown')}
         - Description: {repo_data.get('description', 'No description')}
@@ -178,6 +179,45 @@ def format_repository_data(repo_data: Dict) -> str:
         - Forks: 🍴 {repo_data.get('forks', 0)}
         - Language: {repo_data.get('language', 'Unknown')}
         """
+    else:
+        return "Repository data format not recognized"
+
+def create_repositories_dataframe(repos_data):
+    """Safely create DataFrame from repositories data"""
+    if not repos_data:
+        return pd.DataFrame()
+    
+    # Handle different data structures
+    if isinstance(repos_data, list):
+        # List of repositories
+        df_data = []
+        for repo in repos_data:
+            if isinstance(repo, dict):
+                df_data.append({
+                    'name': repo.get('name', 'Unknown'),
+                    'description': str(repo.get('description', ''))[:100] + '...',
+                    'stars': repo.get('stars', 0),
+                    'forks': repo.get('forks', 0),
+                    'language': repo.get('language', 'Unknown'),
+                    'url': repo.get('url', '')
+                })
+        return pd.DataFrame(df_data)
+    elif isinstance(repos_data, dict):
+        # Single repository or dict with repositories key
+        if 'repositories' in repos_data and isinstance(repos_data['repositories'], list):
+            return create_repositories_dataframe(repos_data['repositories'])
+        else:
+            # Single repository
+            return pd.DataFrame([{
+                'name': repos_data.get('name', 'Unknown'),
+                'description': str(repos_data.get('description', ''))[:100] + '...',
+                'stars': repos_data.get('stars', 0),
+                'forks': repos_data.get('forks', 0),
+                'language': repos_data.get('language', 'Unknown'),
+                'url': repos_data.get('url', '')
+            }])
+    else:
+        return pd.DataFrame()
 
 def display_execution_progress(step: int, total_steps: int, phase: str):
     """Display execution progress"""
@@ -243,8 +283,10 @@ with st.sidebar:
     # Execution History
     if st.session_state.execution_history:
         st.header("📋 History")
-        for i, history_item in enumerate(reversed(st.session_state.execution_history[-5:])):
-            if st.button(f"{history_item['task'][:50]}...", key=f"history_{i}"):
+        history_items = list(reversed(st.session_state.execution_history[-5:]))
+        for i, history_item in enumerate(history_items):
+            task_text = history_item['task'][:50] + ("..." if len(history_item['task']) > 50 else "")
+            if st.button(f"{task_text}", key=f"history_{i}"):
                 st.session_state.current_task = history_item['task']
                 st.session_state.execution_result = history_item
 
@@ -326,6 +368,8 @@ if execute_btn and task_input:
                     
             except Exception as e:
                 st.error(f"Execution error: {str(e)}")
+                import traceback
+                st.code(traceback.format_exc())
             finally:
                 st.session_state.is_running = False
     
@@ -368,54 +412,80 @@ if execute_btn and task_input:
                 with weather_col2:
                     # Create weather visualization
                     if data['weather'].get('current'):
-                        weather_df = pd.DataFrame([{
-                            'Metric': 'Temperature (°C)',
-                            'Value': data['weather']['current'].get('temp_c', 0)
-                        }, {
-                            'Metric': 'Feels Like (°C)',
-                            'Value': data['weather']['current'].get('feelslike_c', 0)
-                        }, {
-                            'Metric': 'Humidity (%)',
-                            'Value': data['weather']['current'].get('humidity', 0)
-                        }, {
-                            'Metric': 'Wind Speed (km/h)',
-                            'Value': data['weather']['current'].get('wind_kph', 0)
-                        }])
+                        weather_metrics = []
+                        current = data['weather']['current']
                         
-                        fig = px.bar(weather_df, x='Metric', y='Value', title="Weather Metrics")
-                        st.plotly_chart(fig, use_container_width=True)
+                        if current.get('temp_c') is not None:
+                            weather_metrics.append({'Metric': 'Temperature (°C)', 'Value': current['temp_c']})
+                        if current.get('feelslike_c') is not None:
+                            weather_metrics.append({'Metric': 'Feels Like (°C)', 'Value': current['feelslike_c']})
+                        if current.get('humidity') is not None:
+                            weather_metrics.append({'Metric': 'Humidity (%)', 'Value': current['humidity']})
+                        if current.get('wind_kph') is not None:
+                            weather_metrics.append({'Metric': 'Wind Speed (km/h)', 'Value': current['wind_kph']})
+                        
+                        if weather_metrics:
+                            weather_df = pd.DataFrame(weather_metrics)
+                            fig = px.bar(weather_df, x='Metric', y='Value', title="Weather Metrics")
+                            st.plotly_chart(fig, use_container_width=True)
             
-            if 'repositories' in data or any('repo' in key.lower() for key in data.keys()):
+            # Check for repository data
+            repo_keys = [key for key in data.keys() if any(term in key.lower() for term in ['repo', 'github', 'repository'])]
+            has_repo_data = False
+            
+            for key in repo_keys:
+                repo_data = data[key]
+                if repo_data:  # Check if not empty
+                    has_repo_data = True
+                    break
+            
+            if has_repo_data:
                 st.subheader("💻 Repository Information")
                 
-                repos_data = data.get('repositories', [])
-                if repos_data:
-                    # Create repositories dataframe
-                    repos_df = pd.DataFrame(repos_data)
+                # Try to find repository data
+                repos_df = pd.DataFrame()
+                
+                for key in repo_keys:
+                    repo_data = data[key]
+                    if repo_data:
+                        df = create_repositories_dataframe(repo_data)
+                        if not df.empty:
+                            repos_df = pd.concat([repos_df, df], ignore_index=True)
+                
+                if not repos_df.empty:
+                    # Display table
+                    st.dataframe(
+                        repos_df[['name', 'description', 'stars', 'forks', 'language']],
+                        use_container_width=True,
+                        column_config={
+                            "name": "Repository",
+                            "description": "Description",
+                            "stars": "Stars",
+                            "forks": "Forks",
+                            "language": "Language"
+                        }
+                    )
                     
-                    if not repos_df.empty:
-                        # Display table
-                        st.dataframe(
-                            repos_df[['name', 'description', 'stars', 'forks', 'language']],
-                            use_container_width=True
+                    # Create visualization
+                    if 'stars' in repos_df.columns and not repos_df.empty:
+                        # Get top 10 by stars
+                        top_repos = repos_df.nlargest(10, 'stars')
+                        fig = px.bar(
+                            top_repos,
+                            x='name',
+                            y='stars',
+                            title="Top Repositories by Stars",
+                            labels={'name': 'Repository', 'stars': 'Number of Stars'},
+                            color='language'
                         )
-                        
-                        # Create visualization
-                        if 'stars' in repos_df.columns:
-                            fig = px.bar(
-                                repos_df.head(10),
-                                x='name',
-                                y='stars',
-                                title="Repository Stars",
-                                labels={'name': 'Repository', 'stars': 'Number of Stars'}
-                            )
-                            fig.update_layout(xaxis_tickangle=-45)
-                            st.plotly_chart(fig, use_container_width=True)
+                        fig.update_layout(xaxis_tickangle=-45)
+                        st.plotly_chart(fig, use_container_width=True)
                 else:
-                    # Check for single repository
-                    for key, value in data.items():
-                        if isinstance(value, dict) and 'stars' in value:
-                            st.markdown(format_repository_data(value))
+                    # Fallback to formatted text
+                    for key in repo_keys:
+                        repo_data = data[key]
+                        if repo_data:
+                            st.markdown(format_repository_data(repo_data))
             
             # Display raw JSON
             with st.expander("📄 View Raw JSON"):
@@ -478,52 +548,42 @@ if execute_btn and task_input:
                 
                 # Display tool usage
                 if tool_usage:
-                    tool_df = pd.DataFrame([
-                        {
+                    tool_data = []
+                    for tool, stats in tool_usage.items():
+                        tool_data.append({
                             'Tool': tool,
                             'Successful': stats['success'],
                             'Failed': stats['failed'],
                             'Total': stats['success'] + stats['failed']
-                        }
-                        for tool, stats in tool_usage.items()
-                    ])
+                        })
                     
-                    st.dataframe(tool_df, use_container_width=True)
-                    
-                    # Create pie chart
-                    if not tool_df.empty:
-                        fig = px.pie(
-                            tool_df,
-                            values='Total',
-                            names='Tool',
-                            title="Tool Usage Distribution"
-                        )
-                        st.plotly_chart(fig, use_container_width=True)
+                    if tool_data:
+                        tool_df = pd.DataFrame(tool_data)
+                        st.dataframe(tool_df, use_container_width=True)
+                        
+                        # Create pie chart
+                        if not tool_df.empty and 'Total' in tool_df.columns:
+                            fig = px.pie(
+                                tool_df,
+                                values='Total',
+                                names='Tool',
+                                title="Tool Usage Distribution"
+                            )
+                            st.plotly_chart(fig, use_container_width=True)
                 
                 # Display API response times (simulated)
                 st.subheader("Performance Metrics")
                 metrics_cols = st.columns(3)
                 
                 with metrics_cols[0]:
-                    st.metric("Total API Calls", len(result['results']))
+                    total_calls = len(result['results'])
+                    st.metric("Total API Calls", total_calls)
                 with metrics_cols[1]:
                     successful_calls = len([r for r in result['results'] if r['status'] == 'completed'])
                     st.metric("Successful Calls", successful_calls)
                 with metrics_cols[2]:
-                    success_rate = (successful_calls / len(result['results']) * 100) if result['results'] else 0
+                    success_rate = (successful_calls / total_calls * 100) if total_calls > 0 else 0
                     st.metric("Success Rate", f"{success_rate:.1f}%")
 
 elif execute_btn and not task_input:
     st.warning("⚠️ Please enter a task to execute!")
-
-# Footer
-st.markdown("---")
-st.markdown(
-    """
-    <div style="text-align: center; color: #666;">
-        <p>🤖 AI Operations Assistant | Multi-agent System with Real API Integrations</p>
-        <p>Powered by Gemini/OpenAI | GitHub API | WeatherAPI.com</p>
-    </div>
-    """,
-    unsafe_allow_html=True
-)
