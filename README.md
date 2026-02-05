@@ -325,3 +325,7 @@ python app.py
 ---
 
 *Built with ❤️ using Python, Gemini AI, Streamlit, and real-world APIs*
+
+```Run
+python main.py --ui
+```
