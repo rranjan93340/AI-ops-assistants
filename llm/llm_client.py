@@ -1,9 +1,12 @@
 import json
+import logging
 from typing import Dict, Any, Optional
 import openai
 import google.generativeai as genai
 from tenacity import retry, stop_after_attempt, wait_exponential
 from config.settings import settings, LLMProvider
+
+logger = logging.getLogger(__name__)
 
 class LLMClient:
     def __init__(self):

@@ -47,7 +47,7 @@ class AIOpsAssistant:
             
             return {
                 "status": "success",
-                "plan": plan.dict(),
+                "plan": plan.model_dump(),
                 "results": results,
                 "output": final_output
             }

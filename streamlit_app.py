@@ -116,7 +116,7 @@ class StreamlitAIOpsAssistant:
             return {
                 "status": "success",
                 "task": task,
-                "plan": plan.dict(),
+                "plan": plan.model_dump(),
                 "results": results,
                 "output": final_output,
                 "timestamp": datetime.now().isoformat(),
@@ -140,16 +140,21 @@ def format_weather_data(weather_data: Dict) -> str:
     if not weather_data:
         return "No weather data available"
     
-    location = weather_data.get('location', {})
-    current = weather_data.get('current', {})
+    # Handle both nested and flat structures
+    city = weather_data.get('city') or (weather_data.get('location', {}).get('name') or 'Unknown')
+    temperature = weather_data.get('temperature') or (weather_data.get('current', {}).get('temp_c') or 'N/A')
+    condition = weather_data.get('condition') or (weather_data.get('current', {}).get('condition') or 'Unknown')
+    humidity = weather_data.get('humidity') or (weather_data.get('current', {}).get('humidity') or 'N/A')
+    wind_speed = weather_data.get('wind_speed') or (weather_data.get('current', {}).get('wind_kph') or 'N/A')
+    feels_like = weather_data.get('feels_like') or (weather_data.get('current', {}).get('feelslike_c') or 'N/A')
     
     return f"""
-    **Location**: {location.get('name', 'Unknown')}, {location.get('country', 'Unknown')}
-    **Temperature**: {current.get('temp_c', 'N/A')}°C ({current.get('temp_f', 'N/A')}°F)
-    **Condition**: {current.get('condition', 'N/A')}
-    **Humidity**: {current.get('humidity', 'N/A')}%
-    **Wind**: {current.get('wind_kph', 'N/A')} km/h {current.get('wind_dir', '')}
-    **Feels Like**: {current.get('feelslike_c', 'N/A')}°C
+    **Location**: {city}
+    **Temperature**: {temperature}°C ({temperature}°F)
+    **Condition**: {condition}
+    **Humidity**: {humidity}%
+    **Wind**: {wind_speed} km/h
+    **Feels Like**: {feels_like}°C
     """
 
 def format_repository_data(repo_data: Dict) -> str:
@@ -411,23 +416,32 @@ if execute_btn and task_input:
                 
                 with weather_col2:
                     # Create weather visualization
-                    if data['weather'].get('current'):
-                        weather_metrics = []
-                        current = data['weather']['current']
-                        
-                        if current.get('temp_c') is not None:
-                            weather_metrics.append({'Metric': 'Temperature (°C)', 'Value': current['temp_c']})
-                        if current.get('feelslike_c') is not None:
-                            weather_metrics.append({'Metric': 'Feels Like (°C)', 'Value': current['feelslike_c']})
-                        if current.get('humidity') is not None:
-                            weather_metrics.append({'Metric': 'Humidity (%)', 'Value': current['humidity']})
-                        if current.get('wind_kph') is not None:
-                            weather_metrics.append({'Metric': 'Wind Speed (km/h)', 'Value': current['wind_kph']})
-                        
-                        if weather_metrics:
-                            weather_df = pd.DataFrame(weather_metrics)
-                            fig = px.bar(weather_df, x='Metric', y='Value', title="Weather Metrics")
-                            st.plotly_chart(fig, use_container_width=True)
+                    weather_metrics = []
+                    weather_obj = data['weather']
+                    
+                    # Handle both nested (current) and flat structures
+                    current = weather_obj.get('current', weather_obj)
+                    
+                    temp = weather_obj.get('temperature') or current.get('temp_c')
+                    if temp is not None and temp != 'N/A':
+                        weather_metrics.append({'Metric': 'Temperature (°C)', 'Value': float(temp) if isinstance(temp, (int, float)) else 0})
+                    
+                    feels = weather_obj.get('feels_like') or current.get('feelslike_c')
+                    if feels is not None and feels != 'N/A':
+                        weather_metrics.append({'Metric': 'Feels Like (°C)', 'Value': float(feels) if isinstance(feels, (int, float)) else 0})
+                    
+                    humidity = weather_obj.get('humidity') or current.get('humidity')
+                    if humidity is not None and humidity != 'N/A':
+                        weather_metrics.append({'Metric': 'Humidity (%)', 'Value': float(humidity) if isinstance(humidity, (int, float)) else 0})
+                    
+                    wind = weather_obj.get('wind_speed') or current.get('wind_kph')
+                    if wind is not None and wind != 'N/A':
+                        weather_metrics.append({'Metric': 'Wind Speed (km/h)', 'Value': float(wind) if isinstance(wind, (int, float)) else 0})
+                    
+                    if weather_metrics:
+                        weather_df = pd.DataFrame(weather_metrics)
+                        fig = px.bar(weather_df, x='Metric', y='Value', title="Weather Metrics")
+                        st.plotly_chart(fig, use_container_width=True)
             
             # Check for repository data
             repo_keys = [key for key in data.keys() if any(term in key.lower() for term in ['repo', 'github', 'repository'])]
